@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Downhill Tire Runner</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: Arial, sans-serif;
+            background: linear-gradient(135deg, #87CEEB 0%, #98FB98 100%);
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #gameCanvas {
+            display: block;
+            cursor: pointer;
+            background: linear-gradient(135deg, #87CEEB 0%, #98FB98 100%);
+        }
+
+        #gameUI {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            z-index: 10;
+        }
+
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.8);
+            color: white;
+            padding: 30px;
+            border-radius: 15px;
+            text-align: center;
+            display: none;
+            z-index: 20;
+        }
+
+        #gameOver h2 {
+            margin: 0 0 15px 0;
+            font-size: 32px;
+        }
+
+        #gameOver p {
+            margin: 10px 0;
+            font-size: 18px;
+        }
+
+        #restartBtn {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 18px;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-top: 15px;
+        }
+
+        #restartBtn:hover {
+            background: #45a049;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="gameUI">
+        <div>Score: <span id="score">0</span></div>
+        <div>Speed: <span id="speed">1.0</span>x</div>
+    </div>
+
+    <div id="gameOver">
+        <h2>Game Over!</h2>
+        <p>Your Score: <span id="finalScore">0</span></p>
+        <p>You traveled <span id="distance">0</span>m downhill!</p>
+        <button id="restartBtn">Play Again</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const gameOverDiv = document.getElementById('gameOver');
+        const scoreSpan = document.getElementById('score');
+        const speedSpan = document.getElementById('speed');
+        const restartBtn = document.getElementById('restartBtn');
+
+        // Game variables
+        let gameRunning = true;
+        let score = 0;
+        let gameSpeed = 3;
+        let lastTime = 0;
+
+        // Ground/hill - much smaller ground area
+        const ground = {
+            y: window.innerHeight * 0.75, // Only 25% of screen is ground
+            slope: 0.05 // Gentler slope
+        };
+
+        // Function to get ground Y at any X position
+        function getGroundY(x) {
+            return ground.y + (x * ground.slope);
+        }
+
+        // Tire object
+        const tire = {
+            x: 100,
+            y: getGroundY(100) - 60,
+            width: 60,
+            height: 60,
+            velocityY: 0,
+            rotation: 0,
+            isJumping: false,
+            jumpPower: -22, // Much stronger jump
+            gravity: 0.7
+        };
+
+        // Set canvas size
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            
+            // Recalculate ground and tire positions when resizing
+            ground.y = canvas.height * 0.75; // Ground at 75% of screen height
+            if (gameRunning) {
+                tire.y = getGroundY(tire.x) - tire.height;
+            }
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // Obstacles array
+        const obstacles = [];
+        const obstacleTypes = [
+            { type: 'tree', width: 40, height: 80, color: '#228B22' },
+            { type: 'rock', width: 50, height: 40, color: '#696969' },
+            { type: 'bush', width: 60, height: 30, color: '#32CD32' },
+            { type: 'human', width: 35, height: 70, color: '#FF6B35' }
+        ];
+
+        // Particle system for rolling effect
+        const particles = [];
+
+        // SVG Tire drawing function
+        function drawTire(x, y, rotation) {
+            ctx.save();
+            ctx.translate(x + tire.width/2, y + tire.height/2);
+            ctx.rotate(rotation);
+            ctx.scale(0.07, 0.07);
+            
+            // Draw the tire based on your SVG path
+            ctx.fillStyle = '#000000';
+            ctx.beginPath();
+            ctx.arc(0, 0, 400, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Inner circle (rim)
+            ctx.fillStyle = '#333333';
+            ctx.beginPath();
+            ctx.arc(0, 0, 300, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Tire tread pattern
+            ctx.fillStyle = '#000000';
+            for (let i = 0; i < 8; i++) {
+                ctx.save();
+                ctx.rotate((Math.PI * 2 / 8) * i);
+                ctx.fillRect(-20, -420, 40, 40);
+                ctx.restore();
+            }
+            
+            // Center hub
+            ctx.fillStyle = '#666666';
+            ctx.beginPath();
+            ctx.arc(0, 0, 80, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.restore();
+        }
+
+        // Draw ground with slope
+        function drawGround() {
+            ctx.fillStyle = '#8B4513';
+            ctx.beginPath();
+            ctx.moveTo(0, getGroundY(0));
+            
+            for (let x = 0; x <= canvas.width; x += 20) {
+                const y = getGroundY(x);
+                ctx.lineTo(x, y);
+            }
+            
+            ctx.lineTo(canvas.width, canvas.height);
+            ctx.lineTo(0, canvas.height);
+            ctx.closePath();
+            ctx.fill();
+
+            // Draw grass on top of ground
+            ctx.fillStyle = '#228B22';
+            ctx.beginPath();
+            ctx.moveTo(0, getGroundY(0) - 8);
+            
+            for (let x = 0; x <= canvas.width; x += 20) {
+                const y = getGroundY(x) - 8;
+                ctx.lineTo(x, y);
+            }
+            
+            for (let x = canvas.width; x >= 0; x -= 20) {
+                const y = getGroundY(x);
+                ctx.lineTo(x, y);
+            }
+            
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // Draw obstacle
+        function drawObstacle(obstacle) {
+            ctx.fillStyle = obstacle.color;
+            
+            if (obstacle.type === 'tree') {
+                // Tree trunk
+                ctx.fillStyle = '#8B4513';
+                ctx.fillRect(obstacle.x + 15, obstacle.y, 10, obstacle.height);
+                
+                // Tree top
+                ctx.fillStyle = obstacle.color;
+                ctx.beginPath();
+                ctx.arc(obstacle.x + 20, obstacle.y, 25, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (obstacle.type === 'rock') {
+                // Rock shape
+                ctx.beginPath();
+                ctx.ellipse(obstacle.x + obstacle.width/2, obstacle.y + obstacle.height/2, 
+                           obstacle.width/2, obstacle.height/2, 0, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (obstacle.type === 'bush') {
+                // Bush shape
+                ctx.beginPath();
+                ctx.arc(obstacle.x + 15, obstacle.y + 15, 15, 0, Math.PI * 2);
+                ctx.arc(obstacle.x + 35, obstacle.y + 15, 12, 0, Math.PI * 2);
+                ctx.arc(obstacle.x + 45, obstacle.y + 15, 15, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (obstacle.type === 'human') {
+                // Human figure
+                // Body
+                ctx.fillStyle = '#4A90E2';
+                ctx.fillRect(obstacle.x + 12, obstacle.y + 20, 12, 35);
+                
+                // Head
+                ctx.fillStyle = '#FFDBAC';
+                ctx.beginPath();
+                ctx.arc(obstacle.x + 18, obstacle.y + 12, 8, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Arms
+                ctx.fillStyle = '#4A90E2';
+                ctx.fillRect(obstacle.x + 5, obstacle.y + 25, 8, 3);
+                ctx.fillRect(obstacle.x + 22, obstacle.y + 25, 8, 3);
+                
+                // Legs
+                ctx.fillStyle = '#2C3E50';
+                ctx.fillRect(obstacle.x + 13, obstacle.y + 55, 4, 15);
+                ctx.fillRect(obstacle.x + 19, obstacle.y + 55, 4, 15);
+                
+                // Hair
+                ctx.fillStyle = '#8B4513';
+                ctx.beginPath();
+                ctx.arc(obstacle.x + 18, obstacle.y + 8, 6, Math.PI, 0);
+                ctx.fill();
+            }
+        }
+
+        // Add particle effect
+        function addParticle(x, y) {
+            particles.push({
+                x: x,
+                y: y,
+                velocityX: Math.random() * 4 - 2,
+                velocityY: Math.random() * -3 - 1,
+                life: 30,
+                maxLife: 30
+            });
+        }
+
+        // Update particles
+        function updateParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.velocityX;
+                p.y += p.velocityY;
+                p.velocityY += 0.2; // gravity
+                p.life--;
+                
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        // Draw particles
+        function drawParticles() {
+            particles.forEach(p => {
+                const alpha = p.life / p.maxLife;
+                ctx.fillStyle = `rgba(139, 69, 19, ${alpha})`;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        // Generate obstacles
+        function generateObstacle() {
+            // Random spacing between obstacles (200-500 pixels apart)
+            const minSpacing = 200;
+            const maxSpacing = 500;
+            const randomSpacing = Math.random() * (maxSpacing - minSpacing) + minSpacing;
+            
+            if (obstacles.length === 0 || obstacles[obstacles.length - 1].x < canvas.width - randomSpacing) {
+                const type = obstacleTypes[Math.floor(Math.random() * obstacleTypes.length)];
+                const obstacleX = canvas.width + 100;
+                const groundY = getGroundY(obstacleX);
+                
+                // Add some random variation to obstacle size (80% to 120% of original size)
+                const sizeVariation = 0.8 + Math.random() * 0.4;
+                const randomWidth = Math.floor(type.width * sizeVariation);
+                const randomHeight = Math.floor(type.height * sizeVariation);
+                
+                obstacles.push({
+                    x: obstacleX,
+                    y: groundY - randomHeight,
+                    width: randomWidth,
+                    height: randomHeight,
+                    color: type.color,
+                    type: type.type
+                });
+            }
+        }
+
+        // Check collision
+        function checkCollision() {
+            for (let obstacle of obstacles) {
+                if (tire.x < obstacle.x + obstacle.width &&
+                    tire.x + tire.width > obstacle.x &&
+                    tire.y < obstacle.y + obstacle.height &&
+                    tire.y + tire.height > obstacle.y) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Update tire physics
+        function updateTire() {
+            // Gravity
+            tire.velocityY += tire.gravity;
+            tire.y += tire.velocityY;
+            
+            // Ground collision and rolling
+            const groundY = getGroundY(tire.x) - tire.height;
+            if (tire.y >= groundY) {
+                tire.y = groundY;
+                tire.velocityY = 0;
+                tire.isJumping = false;
+                
+                // Rolling rotation
+                tire.rotation += gameSpeed * 0.05;
+                
+                // Add rolling particles
+                if (Math.random() < 0.3) {
+                    addParticle(tire.x + Math.random() * tire.width, tire.y + tire.height);
+                }
+            } else {
+                tire.isJumping = true;
+                // Slower rotation when jumping
+                tire.rotation += gameSpeed * 0.02;
+            }
+        }
+
+        // Update obstacles
+        function updateObstacles() {
+            // Move obstacles left (simulating tire moving right downhill)
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                obstacles[i].x -= gameSpeed;
+                
+                // CRITICAL FIX: Continuously update obstacle Y position to follow the slope
+                const currentGroundY = getGroundY(obstacles[i].x);
+                obstacles[i].y = currentGroundY - obstacles[i].height;
+                
+                // Remove obstacles that are off screen
+                if (obstacles[i].x + obstacles[i].width < 0) {
+                    obstacles.splice(i, 1);
+                    score += 10;
+                }
+            }
+        }
+
+        // Jump function
+        function jump() {
+            if (!tire.isJumping && gameRunning) {
+                tire.velocityY = tire.jumpPower;
+                tire.isJumping = true;
+            }
+        }
+
+        // Game loop
+        function gameLoop(currentTime) {
+            if (!gameRunning) return;
+            
+            const deltaTime = currentTime - lastTime;
+            lastTime = currentTime;
+
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Update game speed
+            gameSpeed = 3 + (score * 0.01);
+
+            // Draw background elements
+            drawGround();
+
+            // Update and draw tire
+            updateTire();
+            drawTire(tire.x, tire.y, tire.rotation);
+
+            // Generate and update obstacles
+            generateObstacle();
+            updateObstacles();
+
+            // Draw obstacles
+            obstacles.forEach(drawObstacle);
+
+            // Update and draw particles
+            updateParticles();
+            drawParticles();
+
+            // Check collision
+            if (checkCollision()) {
+                gameOver();
+                return;
+            }
+
+            // Update score display
+            score += 0.1;
+            scoreSpan.textContent = Math.floor(score);
+            speedSpan.textContent = (gameSpeed / 3).toFixed(1);
+
+            // Continue game loop
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Game over function
+        function gameOver() {
+            gameRunning = false;
+            document.getElementById('finalScore').textContent = Math.floor(score);
+            document.getElementById('distance').textContent = Math.floor(score * 2);
+            gameOverDiv.style.display = 'block';
+        }
+
+        // Restart game
+        function restartGame() {
+            gameRunning = true;
+            score = 0;
+            gameSpeed = 3;
+            
+            // Reset tire
+            tire.x = 100;
+            tire.y = getGroundY(100) - tire.height;
+            tire.velocityY = 0;
+            tire.rotation = 0;
+            tire.isJumping = false;
+            
+            // Clear obstacles and particles
+            obstacles.length = 0;
+            particles.length = 0;
+            
+            // Hide game over screen
+            gameOverDiv.style.display = 'none';
+            
+            // Start game loop
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Event listeners
+        canvas.addEventListener('click', jump);
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault();
+                jump();
+            }
+        });
+
+        restartBtn.addEventListener('click', restartGame);
+
+        // Start the game
+        requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>
